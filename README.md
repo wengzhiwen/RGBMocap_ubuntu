@@ -1,10 +1,16 @@
 # RGB MoCap · Ubuntu
 
 [toyxyz/RGB MoCap](https://github.com/toyxyz/toyxyz_RGBMocap) 的 Ubuntu 移植与增强分支。
-原项目是仅面向 Windows 的原生应用（CMD 安装器、`runtime_*` Python 发行版、Windows 进程与内存接口）；
-本分支在不修改上游数值与工作流的前提下，把它移植到 Ubuntu（x86-64 与 ARM64 / NVIDIA DGX Spark），
-并在多 GPU 批量处理、命令行流水线和安装分发上做了自己的增强。上游的全部模型、GUI、导出与串流代码保持合并同步
-（当前基线 `76612b52`，2026-11-20），Windows 行为不受本分支改动影响。
+本分支支持 Ubuntu x86-64 和 ARM64（含 NVIDIA DGX Spark），保留独立的 Python 环境、批处理和命令行入口。
+当前同步到上游主分支 `5aae2744`（2026-12-18）。安装与平台限制见 [Ubuntu 指南](docs/UBUNTU.md)。
+
+## 本次同步新增的 Linux 功能
+
+- **视频与时间轴**。FlowHMR 和 ExMR 可在 Movie Clip 下方选择 Original FPS，保留恒定帧率。默认仍为 30 fps。低帧率素材可另选 RIFE 4.9 插帧，需单独准备权重。按 `[` 和 `]` 设置裁剪范围。
+- **动作修正**。新增身体接触轨道、手部地面保护、膝盖固定和原地运动，可在时间轴编辑适用区间。手指平滑支持 ExMR 和启用 HandFlow 的 GVHMR 修正结果。
+- **相机与预览**。支持低显存 VGGT-Ω、手动相机调整、单次播放、预览隐私设置和最近项目。可保存新视频默认设置和导出选项。
+- **模型与导出**。模型管理器按工作流列出文件和占用空间。新增 PMX/VMD 足部 IK 和角色表情相关导出选项。已有面捕数据仍可使用。
+- **实测范围**。GB10 上已验证 24 fps 的固定和移动相机 FlowHMR、30 fps 的 FlowHMR + HaMeR、动作修正、缓存复用和源动作 FBX/BVH 导出。RIFE、商业版 VGGT 和角色导出尚未在本次同步中实测。
 
 通用模型与 GUI 操作见[模型指南](docs/models/README.md)和[用户指南](docs/USER_GUIDE.md)；本页只讲本分支的移植与优化。
 
@@ -39,15 +45,15 @@
 
 ### 兼容性策略：黑名单 + 上游同步 + 缓存身份
 
-- **Linux 黑名单**：确定无法在 Linux 运行的模型与功能在界面隐藏——模型为 PEAR、MAMMA、
-  PromptHMR、GEM-X 与 SAM 3.1 跟踪（MSVC/CUDA 原生构建或 Windows 共享内存依赖）；
+- **Linux 黑名单**：确定无法在 Linux 运行的模型与功能在界面隐藏——模型为 ViDiHand2、MAMMA、
+  PromptHMR、GEM-X、FlowHMR SOMA-X、SAM 3.1 和 MoSE3 跟踪。
   功能为 Track Face 人脸捕获（`runtime_exmr/python.exe` + Windows wheel 锁）与
-  Unreal Live Link 串流桥（Win64 DLL）。引用这些模型的既有项目文件仍可打开，
+  Unreal Live Link 串流桥（Win64 DLL）。上游已将 PEAR 移至独立应用。
   已有的人脸数据查看、中性脸校准与 TXT / Live Link Face CSV 导出保持跨平台。
 - **可审查的上游合并流**：以 merge（非 rebase）定期并入上游 `main`，冲突决策、缓存身份与验证
   限制记录在[同步指南](docs/UPSTREAM_SYNC.md)。
 - **缓存身份保持**：receipt 哈希涉及的文件在本分支改动时，经 `PLATFORM_ONLY` 别名仍指向基线身份，
-  因此同步上游后已保存的阶段缓存继续命中——2026-11-20 合并后用 451 帧真实项目重跑验证，
+  算法更新则会让相关阶段重算。2026-11-20 合并后用 451 帧真实项目重跑验证，
   HaMeR 阶段报告 "Verified hand cache reused"，全流程约 14 秒完成。
 - 项目可在 amd64 与 aarch64 之间迁移：receipt 记录架构变体，跨架构自动重算对应阶段而不是复用错误结果。
 

@@ -8,7 +8,9 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tools/tests -
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -21,7 +23,7 @@ from mocap.paths import worker_command
 
 class Blacklist(unittest.TestCase):
     def test_blacklist_only_contains_registered_windows_only_models(self):
-        self.assertEqual(set(LINUX_UNAVAILABLE), {'pear', 'mamma', 'prompthmr', 'gemx'})
+        self.assertEqual(set(LINUX_UNAVAILABLE), {'vidihand2', 'mamma', 'prompthmr', 'gemx'})
         self.assertTrue(set(LINUX_UNAVAILABLE) <= set(MOTION_TOOLS))
 
     def test_selectable_tools_hide_blacklist_on_posix(self):
@@ -63,6 +65,11 @@ class RealSelector(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = patch('mocap.paths.HOME', Path(folder.name))
+        home.start()
+        self.addCleanup(home.stop)
         self.w = MainWindow()
 
     def tearDown(self):
@@ -79,6 +86,20 @@ class RealSelector(unittest.TestCase):
             self.skipTest('Windows keeps every model entry')
         self.assertEqual(self._keys(), {'gvhmr', 'flowhmr', 'exmr', 'fab'})
         self.assertEqual(self.w.model_choice.currentData(), 'exmr')
+
+    @unittest.skipIf(os.name == 'nt', 'Linux menu availability')
+    def test_new_controls_and_model_manager_follow_linux_availability(self):
+        from mocap.gui import ModelsDialog
+        self.w.model_choice.setCurrentIndex(self.w.model_choice.findData('flowhmr'))
+        self.assertTrue(self.w.track_object_button.isHidden())
+        self.assertTrue(self.w.face_options_panel.isHidden())
+        self.assertEqual(self.w.flow_body.findData('soma_x'), -1)
+        self.assertGreaterEqual(self.w.motion_fps.findData('original'), 0)
+        dialog = ModelsDialog(self.w)
+        self.addCleanup(dialog.close)
+        tabs = {dialog.tab_bar.tabData(i) for i in range(dialog.tab_bar.count())}
+        self.assertEqual(tabs, self._keys() | {'installed'})
+        self.assertFalse({'sam31_people', 'gemx_soma_rig', 'mose3'} & {m.key for m in dialog.models})
 
     def test_people_tracker_has_no_sam31_on_linux(self):
         if os.name == 'nt':

@@ -4,10 +4,10 @@ from pathlib import Path
 from mocap.motion_tools import base_result
 
 
-def correction_refreshes(characters, jobs, project):
+def correction_refreshes(characters, jobs, project, camera_changed=False):
     changed = {}
     for stage, args in jobs:
-        if stage not in ('correct', 'gemx_correct'):
+        if stage not in ('correct', 'gemx_correct') and not (camera_changed and stage=='export'):
             continue
         args = args or []
         path = args[args.index('--project') + 1] if '--project' in args else project
@@ -16,6 +16,8 @@ def correction_refreshes(characters, jobs, project):
     plans = []
     for character in characters:
         takes = character.get('takes', [])
+        if any('flow_soma' in t for t in takes):
+            continue
         kinds = {changed.get(os.path.normcase(str(Path(t['source']).resolve())))
                  for t in takes if t.get('source')}
         kinds.discard(None)

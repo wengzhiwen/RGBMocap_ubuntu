@@ -12,12 +12,11 @@ class MotionTool:
     reconstruction: tuple[str, ...]
     refinement: tuple[str, ...] = ()
     input_setup_only: bool = False
-    live: bool = False
 
     def stages(self, refine=False, footmr=False, correction=False, handflow=False):
-        if self.input_setup_only or self.live:
+        if self.input_setup_only:
             return []
-        if self.key in ('mamma','prompthmr','gemx'):return list(self.reconstruction)
+        if self.key in ('mamma','prompthmr','gemx','vidihand2'):return list(self.reconstruction)
         if self.key == 'flowhmr':
             return [*self.reconstruction, *(('correct',) if correction else ()), 'flow_export']
         return [*self.reconstruction, *(self.refinement if refine else ()), *(('footmr',) if footmr and self.key == 'gvhmr' else ()),
@@ -25,12 +24,13 @@ class MotionTool:
                 *(("correct",) if correction else ()), "export"]
 
 
-MOTION_TOOLS = {"pear": MotionTool("pear", "PEAR · Live (Experimental)", (), live=True),"gvhmr": MotionTool("gvhmr", "GVHMR", ("track", "gvhmr"), ("pva", "refine")),
+MOTION_TOOLS = {"gvhmr": MotionTool("gvhmr", "GVHMR", ("track", "gvhmr"), ("pva", "refine")),
                 "flowhmr": MotionTool("flowhmr", "FlowHMR", ("track", "flow_camera", "flow_features", "flowhmr")),
                 "exmr": MotionTool("exmr", "ExMR", ("track", "exmr_preprocess", "exmr_features", "exmr")),
                 "mamma": MotionTool("mamma", "MAMMA", ("mamma_prepare","mamma_masks","mamma_landmarks","mamma_camera","mamma_fit","mamma_publish")),
                 "prompthmr": MotionTool("prompthmr", "PromptHMR", ("prompthmr_prepare","prompthmr_track","prompthmr_pose","prompthmr_world","prompthmr_publish")),
-                "gemx": MotionTool("gemx", "GEM-X", ("gemx_reconstruct",))}
+                "gemx": MotionTool("gemx", "GEM-X", ("gemx_reconstruct",)),
+                "vidihand2": MotionTool("vidihand2","ViDiHand2",("vidihand_track","vidihand_publish"))}
 
 # Optional Ubuntu-only estimator; its own private runtime and pinned weights.
 if sys.platform.startswith('linux'):
@@ -43,10 +43,9 @@ class UnsupportedMotionTool(ValueError):
 
 # Models whose runtimes cannot run on Linux in this fork: GEM-X is blocked by
 # design, MAMMA and PromptHMR build Windows-native CUDA modules through their
-# CMD setup flows, and PEAR live capture needs Windows named shared memory plus
-# the install.cmd overlay. They are hidden from the Linux GUI; MOTION_TOOLS and
+# CMD setup flows, and ViDiHand2 uses the Windows setup flow. They are hidden from the Linux GUI; MOTION_TOOLS and
 # existing project files that reference them keep working unchanged.
-LINUX_UNAVAILABLE = frozenset(('pear', 'mamma', 'prompthmr', 'gemx'))
+LINUX_UNAVAILABLE = frozenset(('vidihand2', 'mamma', 'prompthmr', 'gemx'))
 
 
 def selectable_tools(platform=None):
@@ -59,6 +58,8 @@ def selectable_tools(platform=None):
 
 
 def require_supported_tool(model):
+    if model == "pear":
+        raise UnsupportedMotionTool("PEAR live tracking moved to RGB MoCap Live. Visit https://github.com/toyxyz/rgbmocap_live")
     if model not in MOTION_TOOLS:
         raise UnsupportedMotionTool(f"This project's motion model ({model}) is no longer supported. Its files have been preserved. Open a supported project or prepare the source video as a new project.")
     return MOTION_TOOLS[model]
@@ -72,9 +73,7 @@ def require_supported_project(project):
 
 
 def require_offline_tool(model):
-    tool=require_supported_tool(model)
-    if tool.live:raise UnsupportedMotionTool('PEAR is a transient live preview, not a saved reconstruction model. Project files were preserved.')
-    return tool
+    return require_supported_tool(model)
 
 # Derived results never replace either upstream prediction.
 RESULTS = {
@@ -185,9 +184,12 @@ def result_is_current(project, kind, ignore_contacts=False):
                 if file_stat(project/f'{kind}_contacts.npz')!=report.get('contacts_stat'):return False
             state=json.loads((project/'project.json').read_text(encoding="utf-8"))
             from .correction_settings import correction_options,effective_options
-            if correction_options(report.get('options',{}))!=effective_options(project,state):return False
+            if (correction_options(report.get('options',{}), model=tool.key, result=kind)
+                    !=effective_options(project,state,kind)):return False
             from .scene_floor import receipt_matches
             if not receipt_matches(project,state,report.get('shared_floor')):return False
+            from .camera_alignment import read as read_alignment
+            if report.get('camera_alignment')!=read_alignment(project):return False
             if not ignore_contacts:
                 from .foot_contacts import contact_revision
                 if report.get('contact_revision')!=contact_revision(project,base_result(kind)):return False
@@ -218,6 +220,11 @@ def resolve_motion_result(project, result="auto"):
 
 def selected_export(project, kind):
     """Only the target rig shown by Mixamo mode may be exported."""
+    from .first_person.motion import TAKE_NAME
+    from .first_person.rig import is_project as is_first_person_take
+    if is_first_person_take(project):
+        take=project/TAKE_NAME
+        return take if kind=="initial" and take.is_file() else None
     from .gemx_result import RECEIPT, is_project
     if is_project(project):
         from .gemx_correct import RECORD

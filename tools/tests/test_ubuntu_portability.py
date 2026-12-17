@@ -31,10 +31,10 @@ import setup_ubuntu  # noqa: E402
 import session_lock  # noqa: E402
 import ubuntu_cli  # noqa: E402
 
-BASE_SHA = '76612b52e239f89598c23e40f9b3fe20152df0d6'
+BASE_SHA = '5aae274434c49b8d85554a9645a1adf967abcef1'
 PROFILES_DIGEST = '6a21b413b26dff5f6f7325c49f0c19047b1d77a705a93942c769197431c2f7c5'
 LOCK_GROUPS_DIGEST = 'ddb0fb566ce5476693eaacd5a686d61842d1a3ec203de88a6b2a1b915a549565'
-FLOW_ADAPTER_DIGEST = '2427a194ebe474a66e1508cbb8b09292093a8f3fa2af48c5599184c265bd152f'
+FLOW_ADAPTER_DIGEST = '02c9722179a85ccfbbcd38513311ee4378a3f4c6954131b94e1496a82c7bd81c'
 # Per-stage adapter digests that FlowHMR receipts embed. The optional FAH pass adds
 # only SAM hand-box publication to `flow_features`; `flow_camera` and `flowhmr` stay
 # byte-identical, and the reviewed exact pair in mocap/flow_backend.py keeps saved
@@ -42,26 +42,26 @@ FLOW_ADAPTER_DIGEST = '2427a194ebe474a66e1508cbb8b09292093a8f3fa2af48c5599184c26
 FLOW_ADAPTER_FUNCTIONS = {'flow_camera': ('camera', 'camera_interval'),
                           'flow_features': ('features', '_features'),
                           'flowhmr': ('infer', 'validate_motion')}
-FLOW_ADAPTER_BASELINE = {'flow_camera': 'e3d094bbc21a7af4aa64dc857f004d7d15fdf931e163ec137ce53393301181ba',
-                         'flow_features': '6d9081574acbb859153820cc8d5c57676d15c70261043d7b0035a395875e6ac2',
-                         'flowhmr': '11164f85046c4548f58bc74298b34e1f01b6b4b33309b314f4307d7a37b72a1b'}
+FLOW_ADAPTER_BASELINE = {'flow_camera': 'b37fdb81f799354740fe2ce1a345d9f8a06a03fa21345d54f123cc1a1523b4af',
+                         'flow_features': '85cc5b407499303cb92ff36077d403691a8176c0324086466c5a9c18ed3f7ee6',
+                         'flowhmr': '8164ae89a8ee83c9ee81e6e3fc2a64aa69b4df95f44695e2efec69483476174a'}
 # Hashed into receipts with code_hash: Linux edits must still resolve to the baseline identity.
 ALIASED_IDENTITIES = {
-    'mocap/worker.py': '883d9dde808c',
+    'mocap/worker.py': 'dc1a1bb25922',
     'mocap/exmr_backend.py': '77c7162093f5',
-    'mocap/flow_hamer.py': 'b82861ea8496',
+    'mocap/flow_hamer.py': 'c2654b496a00',
 }
 # Plain-hashed or stat-checked in receipts, or part of the Windows start path: stay byte-identical.
 UNCHANGED_FILES = {
-    'mocap/correction.py': 'b306812acff2d3120cc4253c21d7a6c40cc254bd755e665baaade74c6e2afc2d',
-    'mocap/flow_correction.py': '6fb33f433ece03ef19099a86d803a31a2b67ac23c70aa95a892906afc20e4d7a',
-    'mocap/mixamo_data.py': 'a6d8e9a4dfd89d9b4f9103b23be2ad558e55e1831094954a6e2a03cb0f62940a',
-    'mocap/handflow.py': 'f157fe40e4c65b4853425ea50ed641a3b1a91fde40225aae93e273f912b05568',
+    'mocap/correction.py': 'b2cda7e5aa96a43be10d8a9f14fb01ecacf5d50168fafa40daed8e9be45717b5',
+    'mocap/flow_correction.py': 'b4fe1235ba68a52f03456a90cb27e3aa3419430b52b56aa50f3ffb7d5c652d4d',
+    'mocap/mixamo_data.py': '73cd3c7178d0c1cf514d0f4d10d9a4325095689646df4e404f4a9c79aa931735',
+    'mocap/handflow.py': 'b24ced5c67edee03d9801b7b680465187730d669c6cddba16e0cd90bded3e559',
     'mocap/handflow_engine.py': '7d1061f7f56e6c47a7a9660979616fb751dd8da36f39f0f4ed72a3b81135e04d',
     'mocap/flow_hamer_entry.py': '587c42743b11046575ddf18209f481293bd4f4bad5c0197c5fa58faf0f774538',
     'mocap/compute_policy.py': '9c8ca149a0d93075353308e93208d8831476f94d9f089a5b0b2b57253b5f1c0c',
     'mocap/flow_sam.py': 'ac4bfaa4ce2ca1caed51e2a693a9c3c39f45dc07241ed9c0e2df7a127f52200f',
-    'launch_source.py': 'aeca1cbf79a3cf6c071bba5b2e74a611043d3e80aafcdb2db896ad9c779c3f05',
+    'launch_source.py': 'a563ab0c8f62365b8dea78cc6934138597edb54b6124c2ef6b2baee2a0c99c22',
 }
 # Receipt-guarded files with one reviewed edit: old and new digests are both pinned so
 # a further unreviewed change still fails. flow_placement only gained the shared
@@ -69,8 +69,8 @@ UNCHANGED_FILES = {
 REVIEWED_EDITS = {
     'worker_boot.py': ('db78b2b208bfb1920bdd2ff69ad929901ae3a114ed8cf5d5b2ae68e5b4690023',
                        '14abd7728b3d6ac36571682cde39ee67daaf455b035ccf63531b72c758df8f6f'),
-    'mocap/flow_placement.py': ('4d2df2dc65e8680fc4add9d750cdcabb1d7d09e9d87167cb340de5909777de23',
-                                '1b8f0ab9ffd44c212760178436e000d9cbdbae92d0d0f64c859dcbd3de8ccb3b'),
+    'mocap/flow_placement.py': ('d61a1d05aa44b43f4d892fcee729f98f431a6f3c305f038904a25f258eab30d4',
+                                '67cd62be1e3c74caa83113b7852ec849921f00c7eaa1e6a31481c904e2eb951a'),
 }
 
 
@@ -408,7 +408,10 @@ class CacheIdentity(unittest.TestCase):
             parts = ''.join(adapter_map[n] + '\n' for n in needed)
             current = digest(parts.encode())
             if stage == 'flow_features':
-                self.assertNotEqual(current, FLOW_ADAPTER_BASELINE[stage], 'the FAH edit must be re-paired deliberately')
+                source = (ROOT / 'mocap/flow_backend.py').read_text()
+                aliases = ast.literal_eval(next(node.value for node in ast.parse(source).body
+                    if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'ADAPTER_COMPAT'))
+                self.assertEqual(aliases[stage][current], FLOW_ADAPTER_BASELINE[stage])
             else:
                 self.assertEqual(current, FLOW_ADAPTER_BASELINE[stage], stage)
 
@@ -636,6 +639,20 @@ class CliRouting(TempRoot):
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(settings))
         return path
+
+    def test_native_fps_camera_and_body_contacts_reach_workers(self):
+        runner, calls, _ = self.fake_runner()
+        args = self.flow_args('--fps-mode', 'original', '--camera-model', 'vggt_commercial',
+                              '--no-vggt-opt', '--correct', '--body-contact', '--knee-pin',
+                              '--stay-in-place', '--hand-floor-guard')
+        with mock.patch.object(ubuntu_cli, 'missing_models', return_value=[]):
+            self.assertEqual(ubuntu_cli.command_flow(args, runner), 0)
+        prepare = calls[0]['arguments']
+        self.assertEqual(prepare[prepare.index('--fps-mode') + 1], 'original')
+        for flag in ('--body-contact', '--knee-pin', '--stay-in-place', '--hand-floor-guard'):
+            self.assertEqual(prepare[prepare.index(flag) + 1], '1')
+        self.assertEqual(calls[0]['env']['RGB_MOCAP_FLOW_CAMERA_MODEL'], 'vggt_commercial')
+        self.assertEqual(calls[0]['env']['RGB_MOCAP_FLOW_VGGT_OPT'], '0')
 
     def test_template_overrides_flags_and_keeps_source_untouched(self):
         for workspace in (False, True):

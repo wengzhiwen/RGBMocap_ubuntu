@@ -147,7 +147,7 @@ class Requests(TempRoot):
         row = runner.calls[0]['rows'][0]
         self.assertEqual(row['target'], str(self.root / 'bundle/bundle.blend'))
         self.assertEqual((row['animate_camera'], row['background_refine'], row['camera_translation_scale']), (True, False, 1.))
-        self.assertIn("('animate_camera',True),('background_refine',False),('camera_translation_scale',1.)", (ROOT / 'mocap/gui.py').read_text(encoding='utf-8'))
+        self.assertIn("('animate_camera', True), ('background_refine', False), ('camera_translation_scale', 1.)", (ROOT / 'mocap/workflow_jobs.py').read_text(encoding='utf-8'))
 
     def test_blend_camera_options(self):
         with mock.patch.object(ubuntu_cli, 'require_blender'):
@@ -415,6 +415,8 @@ class RealBvhWorker(TempRoot):
         super().setUp()
         self.source = self.project / 'initial.bvh'
         synthetic_bvh(self.source)
+        (self.project / 'initial_mixamo.json').write_text(json.dumps({'asset_file': 'initial.npz'}))
+        numpy.savez(self.project / 'initial.npz', fbx_rest=numpy.zeros((52, 3)))
         patcher = mock.patch('mocap.export_copy.selected_export', lambda project, kind: self.source)
         patcher.start()
         self.addCleanup(patcher.stop)

@@ -557,6 +557,11 @@ class RealGuiIntegration(unittest.TestCase):
 
     def setUp(self):
         from mocap.gui import MainWindow
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = patch('mocap.paths.HOME', Path(folder.name))
+        home.start()
+        self.addCleanup(home.stop)
         self.w = MainWindow()
 
     def tearDown(self):

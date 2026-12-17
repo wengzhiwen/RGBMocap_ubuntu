@@ -13,6 +13,22 @@ FQuat Basis(const FVector& Right,const FVector& Up) {
     FVector Z=FVector::UpVector,Y=Right;Y.Z=0.;Y.Normalize();
     return FRotationMatrix::MakeFromYZ(Y,Z).ToQuat();
 }
+FQuat ClavicleRestLift(const FVector& SourceClavicle,const FVector& SourceArm,
+                      const FVector& TargetClavicle,const FVector& TargetArm) {
+    if (SourceClavicle.IsNearlyZero() || SourceArm.IsNearlyZero() || TargetClavicle.IsNearlyZero() || TargetArm.IsNearlyZero())
+        return FQuat::Identity;
+    const auto Elevation=[](const FVector& V) { return FMath::Atan2(V.Z,V.Size2D()); };
+    const FVector Axis=FVector::CrossProduct(TargetClavicle,FVector::UpVector).GetSafeNormal();
+    if (Axis.IsNearlyZero()) return FQuat::Identity;
+    // Blend from near-horizontal rests to full alignment for an A-pose.
+    // Use rest geometry only so animated arm movement cannot drive the clavicle.
+    const double Tolerance=FMath::DegreesToRadians(10.);
+    const double FullBlend=FMath::DegreesToRadians(30.);
+    const double Drop=-Elevation(TargetArm)-FMath::Max(Tolerance,-Elevation(SourceArm));
+    const double Weight=FMath::SmoothStep(0.,FullBlend,Drop);
+    const double Gap=FMath::Max(0.,Elevation(SourceClavicle)-Elevation(TargetClavicle));
+    return FQuat(Axis,Weight*Gap);
+}
 void Compose(const FSkeleton& Skeleton,const TArray<FTransform>& Local,TArray<FTransform>& World) {
     World.SetNum(Local.Num());
     for (int32 I=0;I<Local.Num();++I) World[I]=Skeleton.Parents[I]<0?Local[I]:Local[I]*World[Skeleton.Parents[I]];
@@ -40,11 +56,13 @@ bool FSkeleton::World(TArray<FTransform>& Result,FString& Error) const {
     }
     Compose(*this,Local,Result);return true;
 }
-bool FSolver::Initialize(const FSkeleton& InSource,const FSkeleton& InTarget,FString& Error) {
+bool FSolver::Initialize(const FSkeleton& InSource,const FSkeleton& InTarget,FString& Error,bool Mannequin) {
     Source=InSource;Target=InTarget;
+    UseMannequinGoals=Mannequin;
+    IKGuides.Reset();
     if (!Source.World(SR,Error) || !Target.World(TR,Error)) return false;
     SP=Source.Find(TEXT("Hips"));TP=Target.Find(TEXT("pelvis"));
-    if (SP<0 || TP<0) { Error=TEXT("Expected RGBMoCap Hips and MetaHuman pelvis bones.");return false; }
+    if (SP<0 || TP<0) { Error=TEXT("Expected RGBMoCap Hips and target pelvis bones.");return false; }
     bool Native=Source.Find(TEXT("LeftShin"))>=0;
     for (int32 Side=0;Side<2;++Side) {
         FString Prefix=Side==0?TEXT("Left"):TEXT("Right"),Suffix=Side==0?TEXT("_l"):TEXT("_r");
@@ -52,7 +70,7 @@ bool FSolver::Initialize(const FSkeleton& InSource,const FSkeleton& InTarget,FSt
         const TCHAR* TargetParts[4]={TEXT("thigh"),TEXT("calf"),TEXT("foot"),TEXT("ball")};
         for (int32 J=0;J<4;++J) {
             SL[Side][J]=Source.Find(*(Prefix+SourceParts[J]));TL[Side][J]=Target.Find(*(FString(TargetParts[J])+Suffix));
-            if (SL[Side][J]<0 || TL[Side][J]<0) { Error=TEXT("Missing supported source/MetaHuman leg bones.");return false; }
+            if (SL[Side][J]<0 || TL[Side][J]<0) { Error=TEXT("Missing supported source or target leg bones.");return false; }
         }
         for (int32 J=0;J<2;++J) {
             Lengths[Side][J]=FVector::Distance(TR[TL[Side][J+1]].GetTranslation(),TR[TL[Side][J]].GetTranslation());
@@ -74,6 +92,20 @@ bool FSolver::Initialize(const FSkeleton& InSource,const FSkeleton& InTarget,FSt
     TargetSpan+=FVector::Distance(TR[TL[0][0]].GetTranslation(),TR[TL[1][0]].GetTranslation());
     if (SourceSpan<1. || TargetSpan<1.) { Error=TEXT("Invalid rest leg span.");return false; }
     Gain=TargetSpan/SourceSpan;
+    if (UseMannequinGoals) {
+        // A shared offset preserves the captured stance width at target scale.
+        AnkleOffset=FVector::ZeroVector;
+        for (int32 Side=0;Side<2;++Side)
+            AnkleOffset+=.5*(TR[TL[Side][2]].GetTranslation()-Gain*Alignment.RotateVector(SR[SL[Side][2]].GetTranslation()));
+        const TPair<const TCHAR*,const TCHAR*> Pairs[]={
+            {TEXT("ik_foot_l"),TEXT("foot_l")},{TEXT("ik_foot_r"),TEXT("foot_r")},
+            {TEXT("ik_hand_gun"),TEXT("hand_r")},{TEXT("ik_hand_l"),TEXT("hand_l")},{TEXT("ik_hand_r"),TEXT("hand_r")}};
+        for (const auto& Pair:Pairs) {
+            const int32 Guide=Target.Find(Pair.Key),Bone=Target.Find(Pair.Value);
+            if (Guide>0 && Bone>0) IKGuides.Emplace(Guide,Bone);
+        }
+        IKGuides.Sort([](const auto& A,const auto& B) {return A.Key<B.Key;});
+    }
     Mapping.Init(INDEX_NONE,TR.Num());AimSource.Init(INDEX_NONE,TR.Num());AimTarget.Init(INDEX_NONE,TR.Num());
     BlendSource.Init(INDEX_NONE,TR.Num());BlendWeight.Init(0.,TR.Num());
     auto Map=[&](FString T,FString S,FString TC=TEXT(""),FString SC=TEXT("")) {
@@ -89,7 +121,25 @@ bool FSolver::Initialize(const FSkeleton& InSource,const FSkeleton& InTarget,FSt
     Map(TEXT("neck_01"),Native?TEXT("Neck1"):TEXT("Neck"));Map(TEXT("neck_02"),Native?TEXT("Neck2"):TEXT("Neck"));Map(TEXT("head"),TEXT("Head"));
     for (int32 Side=0;Side<2;++Side) {
         FString P=Side==0?TEXT("Left"):TEXT("Right"),S=Side==0?TEXT("_l"):TEXT("_r");
-        Map(TEXT("clavicle")+S,P+TEXT("Shoulder"),TEXT("upperarm")+S,P+TEXT("Arm"));
+        // Native77 supplies the shoulder segment direction directly. Its
+        // horizontal rest clavicle can differ from both A- and T-pose targets.
+        if (Native) Map(TEXT("clavicle")+S,P+TEXT("Shoulder"),TEXT("upperarm")+S,P+TEXT("Arm"));
+        else Map(TEXT("clavicle")+S,P+TEXT("Shoulder"));
+        const int32 TC=Target.Find(*(TEXT("clavicle")+S)),SC=Source.Find(*(P+TEXT("Shoulder")));
+        ClavicleTargets[Side]=Native?INDEX_NONE:TC;
+        if (!Native && TC>0) {
+            ClavicleReferences[Side]=Target.Local[TC].GetRotation();
+            const int32 SA=Source.Find(*(P+TEXT("Arm"))),SE=Source.Find(*(P+TEXT("ForeArm")));
+            const int32 TA=Target.Find(*(TEXT("upperarm")+S)),TE=Target.Find(*(TEXT("lowerarm")+S));
+            if (SC>=0 && SA>=0 && SE>=0 && TA>=0 && TE>=0) {
+                const FQuat Lift=ClavicleRestLift(SR[SA].GetTranslation()-SR[SC].GetTranslation(),
+                                                SR[SE].GetTranslation()-SR[SA].GetTranslation(),
+                                                TR[TA].GetTranslation()-TR[TC].GetTranslation(),
+                                                TR[TE].GetTranslation()-TR[TA].GetTranslation());
+                const FQuat Parent=TR[Target.Parents[TC]].GetRotation();
+                ClavicleReferences[Side]=(Parent.Inverse()*Lift*Parent*ClavicleReferences[Side]).GetNormalized();
+            }
+        }
         Map(TEXT("upperarm")+S,P+TEXT("Arm"),TEXT("lowerarm")+S,P+TEXT("ForeArm"));
         Map(TEXT("lowerarm")+S,P+TEXT("ForeArm"),TEXT("hand")+S,P+TEXT("Hand"));
         Map(TEXT("hand")+S,P+TEXT("Hand"));
@@ -184,7 +234,14 @@ bool FSolver::Evaluate(const TArray<FTransform>& SourceLocal,const FSettings& Se
     Compose(Target,Output,W);
     for (int32 I=1;I<W.Num();++I) {
         int32 P=Target.Parents[I],SI=Mapping[I];
-        if (SI>=0) {
+        const int32 ClavicleSide=I==ClavicleTargets[0]?0:I==ClavicleTargets[1]?1:INDEX_NONE;
+        if (SI>=0 && Source.Parents[SI]>=0 && ClavicleSide!=INDEX_NONE) {
+            // Express the captured local change in the target chest axes,
+            // then apply it to the target clavicle's own reference rotation.
+            const FQuat Bridge=TR[P].GetRotation().Inverse()*Alignment*SR[Source.Parents[SI]].GetRotation();
+            const FQuat Delta=SourceLocal[SI].GetRotation()*Source.Local[SI].GetRotation().Inverse();
+            Output[I].SetRotation((Bridge*Delta*Bridge.Inverse()*ClavicleReferences[ClavicleSide]).GetNormalized());
+        } else if (SI>=0) {
             FQuat Delta=Alignment*SW[SI].GetRotation()*SR[SI].GetRotation().Inverse()*Alignment.Inverse();
             if (BlendSource[I]>=0) {
                 int32 Other=BlendSource[I];FQuat D2=Alignment*SW[Other].GetRotation()*SR[Other].GetRotation().Inverse()*Alignment.Inverse();
@@ -208,6 +265,10 @@ bool FSolver::Evaluate(const TArray<FTransform>& SourceLocal,const FSettings& Se
     for (int32 Side=0;Side<2;++Side) {
         int32 SA=SL[Side][2],TA=TL[Side][2];
         Goals[Side]=TR[TA].GetTranslation()+Gain*Alignment.RotateVector(SW[SA].GetTranslation()-SR[SA].GetTranslation());
+        if (UseMannequinGoals) {
+            const FVector Planar=AnkleOffset+Gain*Alignment.RotateVector(SW[SA].GetTranslation());
+            Goals[Side].X=Planar.X;Goals[Side].Y=Planar.Y;
+        }
         FootRotations[Side]=W[TA].GetRotation();
         if (Settings.Ground) {
             double Low=DBL_MAX;
@@ -255,6 +316,10 @@ bool FSolver::Evaluate(const TArray<FTransform>& SourceLocal,const FSettings& Se
         D.ReachError=FMath::Max(D.ReachError,FVector::Distance(W[A].GetTranslation(),Goals[Side]));
         D.MinimumSole=FMath::Min(D.MinimumSole,W[A].TransformPosition(Markers[Side][0]).Z-Floor);
         D.MinimumSole=FMath::Min(D.MinimumSole,W[TL[Side][3]].TransformPosition(Markers[Side][1]).Z-Floor);
+    }
+    for (const auto& Guide:IKGuides) {
+        Output[Guide.Key]=W[Guide.Value].GetRelativeTransform(W[Target.Parents[Guide.Key]]);
+        Compose(Target,Output,W);
     }
     for (const auto& T:Output) if (!Finite(T)) { Error=TEXT("Retarget produced an invalid transform.");return false; }
     return true;

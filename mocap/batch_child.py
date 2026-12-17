@@ -23,7 +23,13 @@ def apply_request_window_state(window, request):
     if index < 0:
         raise ValueError('The batch request names an unavailable model: ' + str(model))
     if index != window.model_choice.currentIndex():
-        window.model_choice.setCurrentIndex(index)  # select_model runs through its signal
+        # A child restores a request, not a user selection in the desktop.
+        previous = window.model_choice.blockSignals(True)
+        try:
+            window.model_choice.setCurrentIndex(index)
+        finally:
+            window.model_choice.blockSignals(previous)
+        window.select_model()
     window.compute_mode.setCurrentIndex(max(0, window.compute_mode.findData(request.get('compute_mode', 'auto'))))
     # Set without toggled(): resource_safety_changed would write the shared local config.
     from .resource_safety import ENV

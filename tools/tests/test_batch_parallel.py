@@ -76,6 +76,7 @@ if HAS_QT:
             self.source_offset = 0
             self.slider = SimpleNamespace(clip_in=30, clip_out=150, set_clip=self.clip)
             self.model_choice = QComboBox()
+            self.select_model = Mock()
             self.model_choice.addItem('FlowHMR', 'flowhmr')
             self.model_choice.addItem('GVHMR', 'gvhmr')
             self.compute_mode = QComboBox()
@@ -483,6 +484,7 @@ class ChildEntry(unittest.TestCase):
             apply_request_window_state(window, request)
             save.assert_not_called()
             self.assertEqual(window.model_choice.currentData(), 'gvhmr')
+            window.select_model.assert_called_once_with()
             self.assertEqual(window.compute_mode.currentData(), 'low_memory')
             self.assertFalse(window.resource_safety.isChecked())
             self.assertEqual(os.environ[resource_safety.ENV], '0')

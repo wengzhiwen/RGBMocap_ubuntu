@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "Hash-verified importer assets, UE5 mannequin data, prebuilt correction module, README samples, and the Blender stream add-on package",
+  "purpose": "Hash-verified importer assets, UE5 mannequin data, prebuilt correction module, documentation samples, SOMA-X calibration data, and the Blender stream add-on package",
   "files": [
     {
       "path": "third_party/character_import/io_scene_vrm/common/mtoon0.blend",
@@ -103,6 +103,21 @@
       "sha256": "82fce160b6290916382edd21012b99952be92323b245a04f2f3fd2af0268b5e5"
     },
     {
+      "path": "docs/samples/vidihand2-first-person.mp4",
+      "bytes": 16370138,
+      "sha256": "19356ceb47fdbd4e9dcf4215ad1569821c17e9c6ef358eeeef928ca4dcb7bb25"
+    },
+    {
+      "path": "docs/samples/walking-pad-locomotion.mp4",
+      "bytes": 5301088,
+      "sha256": "348d215813af924a2658454821e735e756261eb3ed361d8a5cea2b805cec7963"
+    },
+    {
+      "path": "docs/samples/treadmill-sprint-locomotion.mp4",
+      "bytes": 4581637,
+      "sha256": "f36b78737565a13109217d0a414c79b010316f2d7eb898d84c620b9a6c6675c1"
+    },
+    {
       "path": "blender_addon/rgbmocap_bone_stream.zip",
       "bytes": 9439,
       "sha256": "3e51960b75797f08a7e209ff50e8868c2ff0172a16582f3b6a853b59b5f04e72"
@@ -126,6 +141,26 @@
       "path": "third_party/ue5_mannequin/reference.json",
       "bytes": 35878,
       "sha256": "4e133ce1a5540c1b064c632173976d471b003e2b0cc6bbebef3f08bb25443a27"
+    },
+    {
+      "path": "docs/samples/prompthmr-fastcam.mp4",
+      "bytes": 17081962,
+      "sha256": "da3e871f52a14dc4ac2fb8214fdc1af5c6f6d7adedfb837c3112e8b8d4dc8548"
+    },
+    {
+      "path": "mocap/flow_soma/calibration/common.npz",
+      "bytes": 41860,
+      "sha256": "b32113601312ca97235add6ea4259692146761cbd481c2bd2fbd266889fb27cb"
+    },
+    {
+      "path": "mocap/flow_soma/calibration/prior.npz",
+      "bytes": 133202,
+      "sha256": "a0b4365b99c37bea0c39cc959c39878bac3c8128aa3eeed3301cdcfa05b1333c"
+    },
+    {
+      "path": "mocap/flow_soma/calibration/soma.npz",
+      "bytes": 15856,
+      "sha256": "fe29d083a0b934bb2b6414a3870a00aaf09aca838ab6a82c5efa6733136d010c"
     }
   ]
 }

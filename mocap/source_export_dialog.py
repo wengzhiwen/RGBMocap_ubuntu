@@ -1,12 +1,16 @@
 """Source-motion export options; existing character exports remain separate."""
 from PySide6.QtCore import Qt
+from .theme import set_appearance_style
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QComboBox,
     QCheckBox, QLabel, QDialogButtonBox, QDoubleSpinBox, QWidget, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit, QAbstractItemView)
 
 from .export_options import FBX_A_POSE_DEGREES
 from .face_export_ui import FaceExportControls
+from .local_choices import apply_choices, control_values, remember, restore
 from .tooltips import tooltip_text
+
+CHOICES = 'source_export'
 
 
 class SourceExportDialog(QDialog):
@@ -18,6 +22,8 @@ class SourceExportDialog(QDialog):
         self.take_choices=take_choices
         self.selected_take_paths=None
         self.model=parent.model_choice.currentData() if parent is not None and hasattr(parent,'model_choice') else None
+        if self.model == 'flowhmr' and getattr(parent, 'soma_active', lambda: False)():
+            self.model = 'flow_soma'
         layout=QVBoxLayout(self);layout.setContentsMargins(18,18,18,18);layout.setSpacing(12)
         form=QFormLayout();form.setVerticalSpacing(12);layout.addLayout(form)
         self.format=QComboBox()
@@ -90,7 +96,7 @@ class SourceExportDialog(QDialog):
         self.background_refine=QCheckBox('Refine Camera Rotation');layout.addWidget(self.background_refine)
         from .camera_ui import BACKGROUND_HELP
         self.background_refine.setToolTip(BACKGROUND_HELP)
-        if parent is not None and hasattr(parent,'camera_tools'):self.background_refine.setChecked(parent.camera_tools.background_options().get(self.model,False))
+        if parent is not None and hasattr(parent,'camera_tools'):self.background_refine.setChecked(parent.camera_tools.background_options().get('flowhmr' if self.model=='flow_soma' else self.model,False))
         self.translation_scale=QDoubleSpinBox();self.translation_scale.setRange(0,100);self.translation_scale.setDecimals(3);self.translation_scale.setValue(1);self.translation_scale.setSingleStep(.1)
         if parent is not None and hasattr(parent,'camera_tools'):self.translation_scale.setValue(parent.camera_tools.scale.value())
         self.translation_scale.setToolTip('Approximate saved camera movement. 0 fixes the camera center; 1 uses the estimate. This does not change the source animation.')
@@ -102,13 +108,18 @@ class SourceExportDialog(QDialog):
         self.validation_error.setReadOnly(True)
         self.validation_error.setFixedHeight(90)
         self.validation_error.setAccessibleName('Export blockers and fixes')
-        self.validation_error.setStyleSheet('color: #f2b899;')
+        set_appearance_style(self.validation_error, 'color: #f2b899;')
         self.validation_error.hide()
         layout.addWidget(self.validation_error)
         self.take_scope.currentIndexChanged.connect(self.update_format)
         layout.addStretch(1)
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText('Continue...');buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        self.defaults_button = buttons.addButton('Defaults', QDialogButtonBox.ResetRole)
+        self.defaults_button.clicked.connect(self.reset_defaults)
+        self.initial_choices = control_values(self.resettable_controls())
+        self.initial_camera_scale = self.translation_scale.value()
+        self.kept_choices=restore(self.remembered_controls(),CHOICES)
         for signal in (self.format.currentIndexChanged,self.fbx_profile.currentIndexChanged,self.fbx_rest_pose.currentIndexChanged,self.blend_layout.currentIndexChanged,self.whole_scene.toggled,self.animate_camera.toggled):signal.connect(self.update_format)
         self.update_format()
     def update_format(self):
@@ -137,19 +148,23 @@ class SourceExportDialog(QDialog):
         for control in (self.place_at_origin, self.symmetric_rest):
             control.setVisible(not blend and not mannequin)
         self.animate_camera.setVisible(blend and not whole)
-        camera=blend and not whole and self.model in ('flowhmr','exmr')
+        camera=blend and not whole and self.model in ('flowhmr','exmr','flow_soma')
         self.background_refine.setVisible(camera);self.background_refine.setEnabled(self.animate_camera.isChecked())
         self.scale_label.setVisible(camera);self.translation_scale.setVisible(camera);self.translation_scale.setEnabled(self.animate_camera.isChecked())
         if mannequin:
             self.note.setText('Exports animation for SK_Mannequin. Include the mesh to import into a project without that skeleton.')
             self.layout().activate()
             return
-        if self.model=='gemx':
+        if self.model == 'flow_soma' and blend:
+            self.tpose.hide()
+        if self.model == 'gemx':
             self.symmetric_rest.hide();self.symmetric_rest.setEnabled(False)
-            if blend:self.tpose.hide();self.animate_camera.hide()
+            if blend:
+                self.tpose.hide()
+                self.animate_camera.hide()
             self.note.setText('Exports the native SOMA skeleton, exact animated surface and synchronized video in a new Blender bundle folder. Keep the files together.' if blend else
-                              'Exports the selected SOMA Native77 skeleton and motion at 30 fps. The optional first frame uses the selected FBX rest pose.' if fmt == 'fbx' else
-                              'Exports the selected SOMA Native77 skeleton and motion at 30 fps. BVH uses metres and Y up. The optional first frame uses the native rest pose.')
+                              'Exports the selected SOMA Native77 skeleton and motion at the motion frame rate. The optional first frame uses the selected FBX rest pose.' if fmt == 'fbx' else
+                              'Exports the selected SOMA Native77 skeleton and motion at 30 fps. BVH uses metres and Y up.')
             self.layout().activate()
             return
         text=('Creates a new folder containing the .blend, videos and mesh caches. Keep the folder together. Bodies are baked PC2 surfaces; skeletons are separate editable references. No T-pose is inserted.' if whole else
@@ -157,6 +172,8 @@ class SourceExportDialog(QDialog):
               'Creates a new folder containing the .blend and synchronized video. Keep both together. The video is a camera-view background, not a render background. Saved camera movement is approximate.' if blend else
               'Exports the selected source skeleton with the chosen FBX rest pose. The matching first animation frame is optional.' if fmt == 'fbx' else
               'Exports the selected source skeleton. BVH uses metres and Y up. The T-pose is an optional first animation frame.')
+        if self.model == 'flow_soma' and blend:
+            text += ' Keep the mesh caches with the Blender project.'
         self.note.setText(text)
         self.layout().activate()
     def choose_takes(self):
@@ -187,7 +204,30 @@ class SourceExportDialog(QDialog):
                 self.validation_error.setPlainText(path_error_message(error))
                 self.validation_error.show()
                 return
+        try:remember(self.remembered_controls(),CHOICES,self.kept_choices)
+        except (OSError,ValueError) as error:
+            log=getattr(self.parent(),'log',None)
+            if log is not None:log.append('Cannot save export options: '+str(error))
         super().accept()
+
+    def reset_defaults(self):
+        apply_choices(self.resettable_controls(), self.initial_choices)
+        self.translation_scale.setValue(self.initial_camera_scale)
+        self.kept_choices.clear()
+        self.update_format()
+
+    def resettable_controls(self):
+        return dict(self.remembered_controls(), blend_layout=self.blend_layout,
+                    whole_scene=self.whole_scene, animate_camera=self.animate_camera,
+                    background_refine=self.background_refine)
+
+    def remembered_controls(self):
+        # Take scope and chosen takes belong to the open project; they are not remembered.
+        return dict(format=self.format,bvh_profile=self.profile,fbx_profile=self.fbx_profile,
+                    ue5_target=self.ue5_target,ue5_in_place=self.ue5_root,ue5_include_mesh=self.ue5_mesh,
+                    fbx_rest_pose=self.fbx_rest_pose,fbx_compatibility=self.fbx_compatibility,
+                    prepend_tpose=self.tpose,place_at_origin=self.place_at_origin,symmetric_rest=self.symmetric_rest,
+                    **self.face_export.controls())
 
     def options(self):
         fmt=self.format.currentData();whole=fmt=='blend' and self.model=='mamma' and self.whole_scene.isChecked()
@@ -209,7 +249,8 @@ class SourceExportDialog(QDialog):
             value['fbx_compatibility'] = self.fbx_compatibility.isChecked()
             value['fbx_rest_pose'] = self.fbx_rest_pose.currentData()
         value.update(place_at_origin=self.place_at_origin.isChecked() and fmt in ('fbx','bvh'),symmetric_rest=self.model!='gemx' and self.symmetric_rest.isChecked() and fmt in ('fbx','bvh'))
-        if fmt=='blend':value.update(blend_layout=self.blend_layout.currentData(),animate_camera=self.animate_camera.isChecked(),background_refine=self.background_refine.isChecked() and self.animate_camera.isChecked() and self.model in ('flowhmr','exmr'),camera_translation_scale=self.translation_scale.value())
+        if fmt=='blend' and self.model=='flow_soma':value['prepend_tpose']=False
+        if fmt=='blend':value.update(blend_layout=self.blend_layout.currentData(),animate_camera=self.animate_camera.isChecked(),background_refine=self.background_refine.isChecked() and self.animate_camera.isChecked() and self.model in ('flowhmr','exmr','flow_soma'),camera_translation_scale=self.translation_scale.value())
         return value
 
 

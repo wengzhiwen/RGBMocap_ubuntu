@@ -39,6 +39,8 @@ LOGGING_ONLY = {
 # label of the bone-preview record, and changes no stage source, input or equation
 # used by ExMR, GVHMR or the shared correction/export fingerprints.
 PLATFORM_ONLY = {
+    "c60af59af00d4c19a19dc6e9349ec9360dcdf7bc249a866a278acfd567793fc0": "c2654b496a00deaa13dcb59b3e31f7fa55275e7953673a96066729fb41a00cc8",
+    "d0be5b08d202c0803d2bba93330d26074c294b3dc1a27a7bedc20fa7a7b41194": "dc1a1bb25922a256f84760d1a90b6d70516dc08bcef6e1a776bf4e3f22e21119",
     "f49bb0507881bd15f2ade38fa992fdcfe90b0e1bc3b6ee0f5a7ce9f7fd6bfb20": "883d9dde808cf27c86611cb85f0e28ffcb3541639d417d2f68c4c7e1b2d00855",
     "3dcbafa291041b312dc3a5ab2518da0b6004505308f77c53bf0a50f4432bb571": "883d9dde808cf27c86611cb85f0e28ffcb3541639d417d2f68c4c7e1b2d00855",
     "b10aa55584c681f6493477525a251320b38b1e90b90765f5a18a08aee4ea226b": "883d9dde808cf27c86611cb85f0e28ffcb3541639d417d2f68c4c7e1b2d00855",
@@ -56,6 +58,36 @@ DOWNLOAD_PROGRESS_ONLY = {
 }
 
 
+# RIFE opts into a separate MAMMA identity. The original FFmpeg command is unchanged.
+DEFAULT_VIDEO_PREPARATION = {
+    '8787f0a0f4542a45509f6af5215767ec4929b3430144643aa953f3261765627d':
+    '8252ef60d906f1c36a8d3b832fbdf9da8204bedf66d3adecb55de52580121413',
+}
+
+
+# Camera adjustment is opt-in. Adjusted artifacts validate their transform separately.
+CAMERA_ALIGNMENT_COMPAT = {
+    "3bc1645352b6210898ff91eba2ac2936f19dac7323ea8f8dde4f4f0d0c8ca8e7": "6fb33f433ece03ef19099a86d803a31a2b67ac23c70aa95a892906afc20e4d7a",  # flow_correction.py
+    "af842335ab58b275103d7ebc8d01bfe33a2c983b2f9c3a1731bb57a7f8942a8a": "7b25e1eb57ed810bdf995a918d7b7633e7e558c25f982ba273f7d64783105ec3",  # correction.py
+    "5eb2b7e0dd378767aab348bb318dfaf7a6ab198f1ef92ee63189e93c88d4d923": "feec558f7957911972a548ac104d45bee277ef91fe998486dc19d9c4f65df8d3",  # mesh_data.py
+}
+
+
+# Finger smoothing is opt-in. Smoothed export bones follow the new corrected result.
+FINGER_SMOOTHING_COMPAT = {
+    "61a75f5de5cc14b9b2ce36fd8f3c44063ee42a0962a7ad4bf51b4f59f40f0902": "35be7304c000c4ee9eb68b6f8d9538134cd8a40f33583ab4c336c70f056fa6d5",  # worker.py
+    "044a229561dbad3d393d1b1ed4a4ab4cf54d296f3e3638547ba51fba3767379a": "a39b8c258dd5fd9d406664910500a854a66c230914e33afeb4f371a68047845f",  # worker.py on main
+    "e7011b3bff42b904a8f4afadbb8bb3d8fb6ce49cdc101cef6d5b355228644981": "bb049095a7188ddc31b5d5ab6133aaefb761c180f8e01c7b7dda36d7fb086c02",  # correction_settings.py
+    "11e4f3b25391a661dc50411f50d509548d08019b39b000a03930ca52834c2a8d": "bb049095a7188ddc31b5d5ab6133aaefb761c180f8e01c7b7dda36d7fb086c02",
+    "9dca043851da4059ab6c7026bec94b7ec9518bf4728acbc052d491546613876b": "6293c315aa11ab0bee8481d004bb77e0ffc1d05a193b40b29c2dd342ae511529",  # mixamo_data.py
+    "73cd3c7178d0c1cf514d0f4d10d9a4325095689646df4e404f4a9c79aa931735": "6293c315aa11ab0bee8481d004bb77e0ffc1d05a193b40b29c2dd342ae511529",
+    "b4fe1235ba68a52f03456a90cb27e3aa3419430b52b56aa50f3ffb7d5c652d4d": "987790a15c6fed5870cb73b77e049edcfcf8cad606ac2050bd709d48905df90b",  # flow_correction.py
+}
+
 def code_hash(path):
     actual=sha256(path)
-    return PLATFORM_ONLY.get(actual,DOWNLOAD_PROGRESS_ONLY.get(actual,LOGGING_ONLY.get(actual,POLICY_ONLY.get(actual,actual))))
+    actual=PLATFORM_ONLY.get(actual,actual)
+    actual=FINGER_SMOOTHING_COMPAT.get(actual,actual)
+    actual=CAMERA_ALIGNMENT_COMPAT.get(actual,actual)
+    actual=DEFAULT_VIDEO_PREPARATION.get(actual,actual)
+    return DOWNLOAD_PROGRESS_ONLY.get(actual,LOGGING_ONLY.get(actual,POLICY_ONLY.get(actual,actual)))

@@ -51,6 +51,8 @@ def job_environment(args=None, base=None):
     env.update(PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1',
                RGB_MOCAP_COMPUTE_MODE=getattr(args, 'compute_mode', None) or 'auto',
                RGB_MOCAP_RESOURCE_SAFETY='1' if safety else '0',
+               RGB_MOCAP_FLOW_CAMERA_MODEL=getattr(args, 'camera_model', 'vggt_omega'),
+               RGB_MOCAP_FLOW_VGGT_OPT='1' if getattr(args, 'vggt_opt', True) else '0',
                RGB_MOCAP_FLOW_INTERVAL=str(getattr(args, 'camera_interval', 0)),
                RGB_MOCAP_FLOW_FAST_SAM='1' if getattr(args, 'fast_sam', True) else '0',
                RGB_MOCAP_FLOW_BATCH4='1' if getattr(args, 'sam_batch', True) else '0',
@@ -203,10 +205,16 @@ def run_request_worker(stage, arguments, env, on_event):
 
 # FlowHMR pipeline ---------------------------------------------------------------------
 
+FLOW_CONTACTS = ('body_contact', 'hand_floor_guard', 'knee_pin', 'stay_in_place')
+
+
 def correction_arguments(args):
     values = ['--correction-preset', args.correction_preset, '--correction-mode', args.correction_mode,
               '--foot-lock', str(int(args.foot_lock)), '--hand-lock', str(int(args.hand_lock)),
               '--pelvis-offset', str(args.pelvis_offset)]
+    for key in FLOW_CONTACTS:
+        if getattr(args, key, False):
+            values += ['--' + key.replace('_', '-'), '1']
     return values if args.floor is None else ['--floor', str(args.floor), *values]
 
 
@@ -218,6 +226,10 @@ def flow_prepare_arguments(args):
         values += ['--end', str(args.end)]
     if args.project is not None:
         values += ['--project', str(Path(args.project).resolve())]
+    if args.fps_mode == 'original':
+        values += ['--fps-mode', 'original']
+    if args.rife_interpolation:
+        values.append('--rife-interpolation')
     return values + correction_arguments(args) if args.correct else values
 
 
@@ -244,13 +256,16 @@ def flow_stage_names(args):
     return MOTION_TOOLS['flowhmr'].stages(correction=args.correct)
 
 
-def missing_models(stages, camera_interval=0, hamer=False, fah=False):
+def missing_models(stages, camera_interval=0, hamer=False, fah=False, camera_model='vggt_omega'):
     """The GUI's readiness rule. Workers still verify files before using them."""
     from mocap.flow_hamer import MODEL_KEYS
     from mocap.models import BY_KEY, missing, ready
     names = []
     for stage in stages:
-        if stage == 'flow_camera' and camera_interval == -1:
+        if stage == 'flow_camera':
+            key = 'flow_vggt_commercial' if camera_model == 'vggt_commercial' else 'flow_vggt'
+            if camera_interval != -1 and not ready(BY_KEY[key]):
+                names.append(BY_KEY[key].name)
             continue
         names += [model.name for model in missing('flow_export' if stage in ('correct', 'export') else stage)]
     if hamer:
@@ -273,7 +288,9 @@ TEMPLATE_FLOW_FIELDS = {'camera_interval': 'camera_interval', 'fast_sam': 'fast_
 TEMPLATE_FLAGS = ('--hamer', '--no-hamer', '--fah', '--no-fah', '--fast-sam', '--no-fast-sam', '--sam-batch', '--no-sam-batch',
                   '--gpu-crop', '--no-gpu-crop', '--hand-stride4', '--no-hand-stride4', '--camera-interval',
                   '--correct', '--correction-preset', '--correction-mode', '--floor', '--foot-lock',
-                  '--no-foot-lock', '--hand-lock', '--no-hand-lock', '--pelvis-offset')
+                  '--no-foot-lock', '--hand-lock', '--no-hand-lock', '--pelvis-offset',
+                  '--fps-mode', '--rife-interpolation', '--camera-model', '--vggt-opt', '--no-vggt-opt',
+                  *('--' + key.replace('_', '-') for key in FLOW_CONTACTS))
 
 
 class FlowParser(argparse.ArgumentParser):
@@ -313,6 +330,17 @@ def apply_flow_template(args):
     if not isinstance(settings, dict) or not isinstance(settings.get('flow_options'), dict):
         raise ValueError('The template has no saved FlowHMR settings.')
     flow = settings['flow_options']
+    if flow.get('body_model', 'smplh') != 'smplh':
+        raise ValueError('Ubuntu FlowHMR templates require SMPL-H.')
+    args.camera_model = flow.get('camera_model', 'vggt_omega')
+    args.vggt_opt = flow.get('vggt_opt', True)
+    if args.camera_model not in ('vggt_omega', 'vggt_commercial') or type(args.vggt_opt) is not bool:
+        raise ValueError('Invalid template camera model or VGGT optimization.')
+    args.fps_mode = settings.get('fps_mode', entry.get('fps_mode', 'default') if 'workspace_version' in state else 'default')
+    if args.fps_mode not in ('original', 'default'):
+        raise ValueError('Invalid template motion frame rate mode.')
+    from mocap.rife_video import RECIPE
+    args.rife_interpolation = settings.get('interpolation') == RECIPE and args.fps_mode == 'default'
     defaults = dict(camera_interval=0, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
                     sam_hand_stride4=True, hamer=False, fah=False)
     for key, dest in TEMPLATE_FLOW_FIELDS.items():
@@ -331,7 +359,7 @@ def apply_flow_template(args):
     correction = settings.get('correction', {})
     if not isinstance(correction, dict):
         raise ValueError('Invalid template correction settings.')
-    for key in ('auto_floor', 'foot_lock', 'hand_lock'):
+    for key in ('auto_floor', 'foot_lock', 'hand_lock', *FLOW_CONTACTS):
         if key in correction and type(correction[key]) is not bool:
             raise ValueError('Template correction ' + key + ' must be a boolean.')
     correction = correction_options(correction)
@@ -340,6 +368,8 @@ def apply_flow_template(args):
     args.floor = None if correction['auto_floor'] else correction['floor']
     args.foot_lock, args.hand_lock = correction['foot_lock'], correction['hand_lock']
     args.pelvis_offset = correction['pelvis_offset']
+    for key in FLOW_CONTACTS:
+        setattr(args, key, correction[key])
     if args.project is None:
         args.project = PROJECTS / (Path(args.video).stem + '_template_' + uuid.uuid4().hex[:12])
     destination = Path(args.project).resolve()
@@ -367,7 +397,21 @@ def command_flow(args, runner=run_request_worker):
     if getattr(args, 'fah', False) and getattr(args, 'hamer', False):
         print('Choose either --hamer or --fah for finger refinement, not both.', file=sys.stderr)
         return 2
-    absent = missing_models(stages, args.camera_interval, args.hamer, getattr(args, 'fah', False))
+    if args.template is None and not args.correct and any(getattr(args, key) for key in FLOW_CONTACTS):
+        print('Contact options require --correct.', file=sys.stderr)
+        return 2
+    absent = missing_models(stages, args.camera_interval, args.hamer, args.fah, args.camera_model)
+    if args.rife_interpolation:
+        from mocap.models import BY_KEY, ready
+        from mocap.rife_video import MODEL_KEY, recipe
+        from mocap.video import probe
+        try:
+            rate = probe(video)['fps']
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            print('Cannot read video for RIFE: ' + str(error), file=sys.stderr)
+            return 2
+        if recipe(True, rate) and not ready(BY_KEY[MODEL_KEY]):
+            absent.append(BY_KEY[MODEL_KEY].name)
     gaps = fah_gaps() if getattr(args, 'fah', False) else []
     if absent and not args.dry_run:
         print('Prepare these models first (GUI Model Manager, or the import_model stage):\n  ' + '\n  '.join(absent), file=sys.stderr)
@@ -401,8 +445,9 @@ def command_flow(args, runner=run_request_worker):
 def flow_option_summary(args):
     fah = bool(getattr(args, 'fah', False))
     forced = args.hamer or fah
-    options = dict(camera_interval=args.camera_interval, fast_sam=args.fast_sam or forced, sam_batch4=args.sam_batch,
-                   sam_gpu_crop=args.gpu_crop, sam_hand_stride4=args.hand_stride4 or forced, hamer=args.hamer)
+    options = dict(camera_model=args.camera_model, vggt_opt=args.vggt_opt,
+                   camera_interval=args.camera_interval, fast_sam=args.fast_sam or forced, sam_batch4=args.sam_batch,
+                   sam_gpu_crop=args.gpu_crop, sam_hand_stride4=args.hand_stride4 or forced, hamer=bool(args.hamer))
     if fah:
         options['fah'] = True
     return options
@@ -930,6 +975,15 @@ def parser():
     for name, flag, label in (('fast_sam', 'fast-sam', 'Fast SAM'), ('sam_batch', 'sam-batch', 'adaptive Fast SAM batching'),
                               ('gpu_crop', 'gpu-crop', 'GPU hand crops'), ('hand_stride4', 'hand-stride4', '4-frame hand sampling')):
         flow.add_argument('--' + flag, dest=name, action=argparse.BooleanOptionalAction, default=True, help=f'{label} (default on).')
+    timing = flow.add_mutually_exclusive_group()
+    timing.add_argument('--fps-mode', choices=('default', 'original'), default='default',
+                        help='Use 30 fps or retain the original constant frame rate.')
+    timing.add_argument('--rife-interpolation', action='store_true', help='Use RIFE 4.9 for inputs below 30 fps.')
+    flow.add_argument('--camera-model', choices=('vggt_omega', 'vggt_commercial'), default='vggt_omega')
+    flow.add_argument('--vggt-opt', action=argparse.BooleanOptionalAction, default=True,
+                      help='Use lower-memory VGGT-Omega camera estimation when available.')
+    for key in FLOW_CONTACTS:
+        flow.add_argument('--' + key.replace('_', '-'), action='store_true', help='Motion Correction option (requires --correct).')
     flow.add_argument('--correct', action='store_true', help='Run contact correction and prepare the corrected result.')
     flow.add_argument('--correction-preset', default='normal', help='A preset from mocap/correction_settings.py.')
     flow.add_argument('--correction-mode', choices=('flat', 'multi_level'), default='flat')

@@ -272,12 +272,21 @@ class BatchProgress(QDialog):
             event.ignore()
 
 
+def batch_settings(window):
+    settings = deepcopy(window.workspace_settings())
+    if hasattr(window, 'motion_fps'):
+        settings['fps_mode'] = window.motion_fps.currentData()
+        settings['rife_interpolation'] = window.rife_interpolation.isChecked()
+    return settings
+
+
 def trimmed_frames(info, trim):
     """A shared source-time interval; full-length input remains full-length."""
     if trim is None:
         return 0, info['frames']
-    first = max(0, round(trim[0] * info['fps']))
-    end = min(info['frames'], round(trim[1] * info['fps']))
+    from .video import frame_at_time
+    first = max(0, frame_at_time(info, trim[0]))
+    end = min(info['frames'], frame_at_time(info, trim[1]))
     if first >= end:
         raise ValueError('The shared trim does not overlap this video.')
     return first, end
@@ -304,7 +313,7 @@ class VideoBatch(QObject):
             self.folder = None
             self.output = Path(headless['output_dir'])
         else:
-            self.settings = deepcopy(window.workspace_settings())
+            self.settings = batch_settings(window)
             self.background = window.camera_tools.background_options()
             self.trim = None
             if window.info:
@@ -416,6 +425,15 @@ class VideoBatch(QObject):
         try:
             if self.phase == 'opening' and w.video_readable and w.info:
                 w.restore_workspace_settings(deepcopy(self.settings))
+                if 'fps_mode' in self.settings:
+                    mode = self.settings['fps_mode']
+                    if mode == 'original':
+                        from .motion_fps import original_unavailable
+                        reason = original_unavailable(self.model, w.info['fps'])
+                        if reason:
+                            raise ValueError(reason)
+                    w.set_motion_fps(mode)
+                    w.rife_interpolation.setChecked(self.settings.get('rife_interpolation', False))
                 w.camera_tools.restore_background(self.background)
                 if self.headless is not None:
                     # The child freshly loaded this video, so the shared trim also

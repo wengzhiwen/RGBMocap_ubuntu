@@ -1,6 +1,6 @@
 # RGB MoCap on Ubuntu
 
-This fork adds a Linux route beside the Windows Git/CMD distribution, for amd64 and for aarch64 systems such as NVIDIA DGX Spark. FlowHMR and its optional HaMeR finger refinement are the priority. Windows behavior, inference and receipts stay as they were; see [what changed](#how-the-linux-route-works).
+This fork adds a Linux route beside the Windows Git/CMD distribution, for amd64 and for aarch64 systems such as NVIDIA DGX Spark. FlowHMR and its optional HaMeR finger refinement are the priority. See [how the Linux route works](#how-the-linux-route-works) for runtime and cache details.
 
 ## Status
 
@@ -9,17 +9,17 @@ This fork adds a Linux route beside the Windows Git/CMD distribution, for amd64 
 | FlowHMR, HaMeR refinement, GUI, CLI, correction, FBX export | Implemented. Check [validation](#validation) for what has actually been run. |
 | ExMR, GVHMR and add-ons (HTD, FootMR, HandFlow) | Routed to their own environments; not yet verified end to end. |
 | MAMMA, PromptHMR | Not supported. Their setup builds Windows native modules and their adapters remain Windows-only. |
-| PEAR live preview | Not supported. Its shared camera frames use Windows named shared memory. |
+| ViDiHand2, FlowHMR SOMA-X, MoSE3 object capture | Hidden because their upstream setup or workers still require Windows runtimes. |
+| PEAR live preview | Moved upstream to RGB MoCap Live. |
 | GEM-X, SAM 3.1 tracker | Not supported. GEM-X is Windows-only by design; the SAM 3.1 overlay launches through the Windows ExMR runtime. |
 | Track Face capture | Not supported. Capture launches `runtime_exmr/python.exe` with the Windows x64 MediaPipe wheel lock (`installer/face-windows.lock`). |
 | Unreal Live Link / MetaHuman streaming | Not supported. The Live Link bridge is a Win64 module built by `Setup_UnrealStream.cmd`; `tools/setup_unreal_stream.py` refuses non-Windows systems. |
 
 On Linux the GUI hides the Windows-only models through the blacklist in
-`mocap/motion_tools.py` (`LINUX_UNAVAILABLE`: PEAR, MAMMA, PromptHMR, GEM-X,
+`mocap/motion_tools.py` (`LINUX_UNAVAILABLE`: ViDiHand2, MAMMA, PromptHMR, GEM-X,
 plus the SAM 3.1 tracker entry in Find person). The model selector, the model
-guide and batch processing offer only GVHMR, FlowHMR and ExMR; existing project
-files that reference a hidden model remain readable, and Windows installs are
-unchanged.
+guide and batch processing offer GVHMR, FlowHMR and ExMR. The selector and guide also include optional
+[FAB](models/FAB_FAH.md) for single-video processing.
 
 The same principle gates the 2026-11-20 upstream features: `face_runtime.AVAILABLE`
 is false on Linux, so the Track Face checkbox is hidden and `face_job()` never
@@ -30,6 +30,17 @@ Link Face CSV export of an existing `face_capture.npz` (for example from a
 Windows install) remain cross-platform, and Windows installs are unchanged.
 
 ### Validation
+
+The 2026-12-18 sync was tested on GB10 with the public motion-capture sample
+in temporary workspaces. A 60-frame static-camera FlowHMR + HaMeR run completed
+correction and source FBX and BVH export. A 24 fps conversion retained 48 frames
+with Original FPS, Body Contact, Hand Floor Guard, Knee Pin and Stay in Place.
+Both static runs reused tracking, camera, motion and correction on repeat.
+A separate 24 fps moving-camera run used VGGT-Omega BF16/SDPA at interval 5.
+The offscreen GUI reopened the original-rate workspace. These checks do not
+measure motion accuracy. RIFE, VGGT Commercial, interactive desktop playback,
+character exports, Windows and a clean installation were not tested in this sync.
+
 
 The CPU portability suite covers routing, pinned environments, cancellation, cache identities and setup planning. Local GPU checks additionally completed a 451-frame FlowHMR + HaMeR + moving-camera + correction pipeline and verified its FBX import in Blender. The GUI starts and loads the resulting project. See [the detailed validation record](UBUNTU_VALIDATION.md) for tested settings and limits.
 
@@ -155,6 +166,8 @@ The CLI runs the same workers with the same project files and receipts, so the G
 ./rgbmocap-cli.sh flow --video clip.mp4 --hamer --dry-run
 ./rgbmocap-cli.sh flow --video clip.mp4 --start 0 --end 5 --hamer
 ./rgbmocap-cli.sh flow --video clip.mp4 --camera-interval -1 --correct
+./rgbmocap-cli.sh flow --video clip.mp4 --fps-mode original --correct --body-contact --hand-floor-guard --knee-pin --stay-in-place
+./rgbmocap-cli.sh flow --video clip.mp4 --camera-interval 5 --vggt-opt --dry-run
 ./rgbmocap-cli.sh export --project <reported project> --kind initial --output motion.fbx
 ./rgbmocap-cli.sh export --project <reported project> --kind corrected_initial --output motion.bvh
 ./rgbmocap-cli.sh export --project <reported project> --output biped.bvh --bvh-profile biped --prepend-tpose
@@ -165,6 +178,8 @@ The CLI runs the same workers with the same project files and receipts, so the G
 
 - `flow` runs `prepare`, `track`, `flow_camera`, the joined `flow_batch` (`flow_features` + `flowhmr`), optional `correct`, then `flow_export`. It finishes by printing the model project path that `export` needs.
 - `--hamer` follows the GUI rule: it forces Fast SAM and 4-frame hand sampling, and the fingers run in `.venv-exmr`. `--camera-interval` matches the GUI's camera choices: `0` is Moving/Unknown Auto and `-1` is Static Camera. Other flags include `--no-fast-sam`, `--no-sam-batch`, `--no-gpu-crop`, `--no-hand-stride4`, `--compute-mode low_memory` and `--force`.
+- Use `--fps-mode original` for a constant-rate source or `--rife-interpolation` to interpolate low-rate video to 30 fps with optional RIFE weights. The GUI also offers Original FPS for ExMR. Use Hand Floor Guard and Knee Pin with Body Contact in Flat Ground mode.
+- For moving cameras, `--camera-model vggt_omega` uses lower-memory estimation on supported GPUs by default. Use `--no-vggt-opt` for the standard path. The optional `--camera-model vggt_commercial` requires its own checkpoint.
 - `stage` is the escape hatch: it passes native worker arguments through unchanged and returns the worker's exit code. Common options such as `--json` go before the stage name.
 - `Ctrl+C` stops the worker's whole process group, including FFmpeg and the HaMeR child.
 
@@ -278,7 +293,7 @@ See the [validation record](UBUNTU_VALIDATION.md#arm64-cpu-checks) for details.
 
 ### Cache identities
 
-Saved work stays valid because receipts still see baseline code identities:
+Platform-only changes retain baseline identities. Changed camera, inference or correction code may require recomputation.
 
 - `mocap/worker.py`, `mocap/exmr_backend.py` and `mocap/flow_hamer.py` are hashed with `code_hash`. Their Linux routing edits are registered in `PLATFORM_ONLY` in `mocap/resource_cache.py`, which maps the exact new file hash to the baseline identity. This uses the project's mechanism for reviewed non-numerical changes. Only add an alias when no numerical path changed.
 - `correction.py`, `flow_correction.py`, `mixamo_data.py`, `handflow.py` and `handflow_engine.py` are hashed directly or stat-checked, so they must stay byte-identical. That is why correction uses an import-time patch and HandFlow's PyOpenGL value is handled by an import guard rather than edits.
@@ -289,7 +304,7 @@ Saved work stays valid because receipts still see baseline code identities:
 
 ### Windows impact
 
-`runtime_registry.py` is hash-pinned, so adding the guard also updated `registry_sha256` and the derived `id` in `installer/runtime-lock.json`. The profiles and package groups are unchanged. An existing Windows install of this fork must complete one `update.cmd` or `install.cmd` repair: launching before that reports that dependencies do not match. Matching runtime groups are reused rather than downloaded again, but PEAR support is regenerated because its identity includes the registry file. Upstream Windows installs are not affected unless they take this change.
+`runtime_registry.py` is hash-pinned, so adding the guard also updated `registry_sha256` and the derived `id` in `installer/runtime-lock.json`. The profiles and package groups are unchanged. An existing Windows install of this fork must complete one `update.cmd` or `install.cmd` repair: launching before that reports that dependencies do not match. Matching runtime groups are reused. Upstream Windows installs are not affected unless they take this change.
 
 `SOURCE_MANIFEST.json` is upstream's release snapshot and was deliberately not regenerated.
 
@@ -297,7 +312,7 @@ Saved work stays valid because receipts still see baseline code identities:
 
 For the 2026-11-10/11 merge decisions, launcher compatibility lessons and validation limits, see [Upstream sync experience and workflow](UPSTREAM_SYNC.md).
 
-**Baseline:** `76612b52e239f89598c23e40f9b3fe20152df0d6` (upstream `main` merged on 2026-11-20; earlier baselines were `1b0384367fc6b63932c82f1c9c5cb4243a91de2e` on 2026-11-10 and `ef05127a0dbddb3f3ac672a0722dddeae42ea651` originally).
+**Baseline:** `5aae274434c49b8d85554a9645a1adf967abcef1` (upstream `main` synced on 2026-12-18; earlier baselines were `76612b52e239f89598c23e40f9b3fe20152df0d6` on 2026-11-20, `1b0384367fc6b63932c82f1c9c5cb4243a91de2e` on 2026-11-10 and `ef05127a0dbddb3f3ac672a0722dddeae42ea651` originally).
 
 Keep the Linux layer small and additive, and merge rather than rebase so the identity reasoning stays reviewable against each upstream version:
 
@@ -322,6 +337,6 @@ After each merge:
 4. **New Windows-only code.** Search upstream changes for `creationflags=0x`, `.exe`, `Scripts/python`, `peak_wset`, `num_handles` and `win32`. Prefer an `os.name` branch in unhashed files. Check whether a file is hashed before editing it (`code_hash`, `sha256(`, `file_stat(`, `inspect.getsource`).
 5. **Pins.** The readable pins must still match the lock; a test checks this. New Windows-only packages go in `WINDOWS_ONLY`. If upstream changes Torch pins, review `installer/linux-aarch64.json` and rerun the aarch64 wheel check: `python3 tools/setup_ubuntu.py --plan --machine aarch64`, then `uv pip install --dry-run --no-deps --only-binary :all:` for its pins.
 6. **Test constants.** Update `BASE_SHA`, the digests and the identity tables in `tools/tests/test_ubuntu_portability.py` to the new upstream values, and update the baseline above.
-7. **Verify.** Run `python3 -m unittest discover -s tools/tests -v` and `python3 tools/check_source.py`, then `./rgbmocap-cli.sh doctor --gpu` and a real FlowHMR + HaMeR clip. Confirm that re-running it reports cached stages, and only then merge the sync branch.
+7. **Verify.** Run `QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tools/tests -v` and `python3 tools/check_source.py`, then `./rgbmocap-cli.sh doctor --gpu` and a real FlowHMR + HaMeR clip. Confirm that re-running it reports cached stages, and only then merge the sync branch.
 
 Tests live in `tools/tests/` because the root `tests/` folder is ignored by Git.

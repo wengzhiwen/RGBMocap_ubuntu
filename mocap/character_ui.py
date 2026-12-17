@@ -107,7 +107,7 @@ class CharacterWorkspace:
             self.status.setText('Character motion is out of date. Apply Correction or retarget it again.');return
         from .person_names import export_stem
         from .character_export_dialog import CharacterExportDialog
-        dialog=CharacterExportDialog(c['kind'],self)
+        dialog=CharacterExportDialog(c['kind'],self,flow_soma=any('flow_soma' in t for t in c['takes']))
         accepted=dialog.exec();options=dialog.options();dialog.deleteLater()
         if not accepted:return
         extension=options['format'];label=extension.upper()
@@ -141,6 +141,7 @@ class CharacterWorkspace:
                 item.setToolTip('Character · '+c['kind'].upper()+'\nRight-click > Retarget to choose a source person. Check to show; uncheck to hide.\n'+
                     (('Baked from '+c.get('source_name','source')+' ('+c.get('result','')+'). Apply Correction also updates linked characters. Retarget again after replacing source motion.') if c.get('takes') else 'Rest pose. No motion assigned.'))
         finally:self.people_list.blockSignals(blocked)
+        self.append_object_rows()
 
     def character_checked(self,item):
         key=item.data(Qt.UserRole)
@@ -162,10 +163,39 @@ class CharacterWorkspace:
         self.start_character_job(dict(mode='import',file=name,output=str(self.character_path(ident+'/asset')),id=ident))
 
     def character_sources(self):
+        if self.soma_active():
+            from .flow_soma.character import reference
+            result = 'corrected_initial' if self.motion_correction.isChecked() else 'initial'
+            if self.people_state is not None:
+                if self.scene_data is None or self.soma_pending():
+                    return []
+                sources = []
+                for person in self.people_state['people']:
+                    takes = []
+                    for scene_take in self.scene_data.takes.get(person['id'], []):
+                        ref = getattr(scene_take, 'flow_soma', None)
+                        if not ref or ref['variant'] != ('initial' if result == 'initial' else 'corrected'):
+                            continue
+                        if result != 'initial' and scene_take.contact_revision != scene_take.contact_track['applied_revision']:
+                            continue
+                        takes.append(dict(project=str(scene_take.project), start=scene_take.start,
+                                          transform=None, flow_soma=ref))
+                    if takes:
+                        sources.append(dict(name=person['name'] + ' · SOMA-X', result=result,
+                                            takes=sorted(takes, key=lambda t: t['start'])))
+                return sources
+            item = self._soma
+            if not item or self.project != item['project'] or self.soma_pending():
+                return []
+            ref = reference(item['info'], item['pair'], result)
+            name = (self._single_actor or {}).get('name', 'Person 1')
+            take = dict(project=str(self.project), start=self.source_offset, transform=None, flow_soma=ref)
+            return [dict(name=f"{name} · SOMA-X · {ref['variant']}", takes=[take], result=result)]
         from .motion_tools import result_is_current
         from .gemx_result import RECEIPT, is_project
         from .people_store import safe_child
         if self.people_state:
+            if self.scene_data is None:return []
             people=self.people_state['people']
         elif self.project:people=[dict(id=1,name=(self._single_actor or {}).get('name','Person 1'),takes=[dict(project=str(self.project),start=self.source_offset)])]
         else:people=[]
@@ -182,7 +212,7 @@ class CharacterWorkspace:
                 transform=None
                 if self.scene_data:
                     st=self.scene_data.by_project.get(path.resolve())
-                    if st is not None:transform=st.transform.tolist()
+                    if st is not None:transform=st.base_transform.tolist()
                 takes.append(dict(project=str(path),start=start,transform=transform))
             if takes:result.append(dict(name=p['name'],takes=sorted(takes,key=lambda t:t['start'])))
         return result
@@ -236,18 +266,24 @@ class CharacterWorkspace:
 
     def retarget_character(self,c,source):
         if self.busy or self.contact_saving:return
-        if self.active_result.startswith('corrected_') and self.current_export() is None:
+        if self.soma_active() or 'flow_soma' in source['takes'][0]:
+            if source not in self.character_sources():
+                self.status.setText('Select the current SOMA-X result after applying changes.');return
+        elif self.active_result.startswith('corrected_') and self.current_export() is None:
             self.status.setText('Apply contact changes before retargeting.');return
         folder=c['id']+'/animation-'+uuid.uuid4().hex
         job=dict(mode='retarget',output=str(self.character_path(folder)),asset=str(self.character_path(c['asset'])),id=c['id'],
-                 animation=folder,result=self.active_result,source_name=source['name'],takes=source['takes'])
+                 animation=folder,result=source.get('result',self.active_result),source_name=source['name'],takes=source['takes'])
         self.start_character_job(job)
 
-    def prepare_character_refresh(self,jobs):
+    def prepare_character_refresh(self,jobs, camera_changed=False):
         from .retarget.refresh import correction_refreshes
-        self.character_refresh_queue=correction_refreshes(self.characters,jobs,self.project)
+        self.queue_character_refresh(correction_refreshes(self.characters,jobs,self.project,camera_changed=camera_changed))
+
+    def queue_character_refresh(self, plans, stale=()):
+        self.character_refresh_queue=plans
         self.character_refresh_total=len(self.character_refresh_queue)
-        ids={p['id'] for p in self.character_refresh_queue}
+        ids={p['id'] for p in self.character_refresh_queue}.union(stale)
         if ids:
             characters=[dict(c,needs_retarget=True) if c['id'] in ids else c for c in self.characters]
             if not self.save_characters(characters):raise OSError(self.status.text())
@@ -268,11 +304,13 @@ class CharacterWorkspace:
         from .runtime_registry import command
         try:
             if job['mode']!='adopt':blender()
+            if job['mode']=='retarget':
+                job=dict(job, preview_face=True)
             path=self.character_root/'characters'/('job-'+uuid.uuid4().hex+'.json');atomic_json(path,job)
             args=['--request',str(path)]
             if job['mode']=='retarget':
                 from .gemx_result import is_project
-                if not is_project(job['takes'][0]['project']):
+                if 'flow_soma' not in job['takes'][0] and not is_project(job['takes'][0]['project']):
                     args+=['--project',job['takes'][0]['project']]
             cmd=command(ROOT,'character',args,frozen=getattr(sys,'frozen',False))
         except Exception as exc:
@@ -383,6 +421,15 @@ class CharacterWorkspace:
                 if take is not None and time_>=take['start']+take['frames']/take['fps']:take=None
                 if take is None:continue
                 path=self.character_path(c['animation']+'/'+take['folder']);frame=int((time_-take['start'])*take['fps']+1e-6);transform=take.get('transform')
+                scene=self.motion_view.people_scene
+                if scene is not None and take.get('source'):
+                    source=Path(take['source']).resolve()
+                    if source in scene.by_project:
+                        if scene.alignment is not None:
+                            transform=scene.by_project[source].transform
+                        edit=self.motion_view.camera_edit
+                        if edit is not None:
+                            transform=edit.transform if transform is None else edit.transform @ transform
             data=self.character_assets.get(str(path))
             if not data:
                 self.character_loader.request(path,frame,self.character_path(c['asset']));continue

@@ -20,7 +20,7 @@ PREVIEW_WAIT_SECONDS = 60
 from . import batch_protocol
 from .paths import ROOT
 from .storage import atomic_json
-from .video_batch_ui import BatchProgress, PEOPLE_BATCH_MODELS
+from .video_batch_ui import BatchProgress, PEOPLE_BATCH_MODELS, batch_settings
 
 GPU_QUERY_FIELDS = 'index,uuid,name,driver_version,pci.bus_id,memory.total'
 
@@ -100,7 +100,7 @@ class ParallelVideoBatch(QObject):
         self.options = deepcopy(options)
         self.gpus = [dict(gpu) for gpu in gpus]
         self.child_command = child_command
-        self.settings = deepcopy(window.workspace_settings())
+        self.settings = batch_settings(window)
         self.background = window.camera_tools.background_options()
         self.trim = None
         if window.info:
